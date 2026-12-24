@@ -1,0 +1,112 @@
+{
+  "version": "paper-operator-v1",
+  "source_namespace": "legacy_operator_id",
+  "target_namespace": "paper_operator_id",
+  "operators": [
+    {
+      "legacy_operator_id": "S1",
+      "paper_operator_id": "S1",
+      "category": "structure",
+      "category_zh": "结构变化",
+      "name_zh": "列改名"
+    },
+    {
+      "legacy_operator_id": "S2",
+      "paper_operator_id": "S2",
+      "category": "structure",
+      "category_zh": "结构变化",
+      "name_zh": "表改名"
+    },
+    {
+      "legacy_operator_id": "S3",
+      "paper_operator_id": "S3",
+      "category": "structure",
+      "category_zh": "结构变化",
+      "name_zh": "拆表"
+    },
+    {
+      "legacy_operator_id": "S4",
+      "paper_operator_id": "S4",
+      "category": "structure",
+      "category_zh": "结构变化",
+      "name_zh": "列迁移"
+    },
+    {
+      "legacy_operator_id": "D1",
+      "paper_operator_id": "R1",
+      "category": "representation",
+      "category_zh": "表示变化",
+      "name_zh": "值编码"
+    },
+    {
+      "legacy_operator_id": "D2",
+      "paper_operator_id": "R2",
+      "category": "representation",
+      "category_zh": "表示变化",
+      "name_zh": "格式变化"
+    },
+    {
+      "legacy_operator_id": "D3",
+      "paper_operator_id": "R3",
+      "category": "representation",
+      "category_zh": "表示变化",
+      "name_zh": "类型变化"
+    },
+    {
+      "legacy_operator_id": "D5",
+      "paper_operator_id": "R4",
+      "category": "representation",
+      "category_zh": "表示变化",
+      "name_zh": "单位变化"
+    },
+    {
+      "legacy_operator_id": "D4",
+      "paper_operator_id": "Q1",
+      "category": "scope_and_source",
+      "category_zh": "查询范围与来源变化",
+      "name_zh": "数据归档"
+    },
+    {
+      "legacy_operator_id": "R1",
+      "paper_operator_id": "Q2",
+      "category": "scope_and_source",
+      "category_zh": "查询范围与来源变化",
+      "name_zh": "软删除"
+    },
+    {
+      "legacy_operator_id": "A1",
+      "paper_operator_id": "Q3",
+      "category": "scope_and_source",
+      "category_zh": "查询范围与来源变化",
+      "name_zh": "数据源切换"
+    },
+    {
+      "legacy_operator_id": "S5",
+      "paper_operator_id": "Q4",
+      "category": "scope_and_source",
+      "category_zh": "查询范围与来源变化",
+      "name_zh": "查找表合并并保留旧副本"
+    },
+    {
+      "legacy_operator_id": "N1",
+      "paper_operator_id": "N1",
+      "category": "neutral",
+      "category_zh": "中性变化",
+      "name_zh": "索引变化"
+    },
+    {
+      "legacy_operator_id": "N2",
+      "paper_operator_id": "N2",
+      "category": "neutral",
+      "category_zh": "中性变化",
+      "name_zh": "无关列变化"
+    },
+    {
+      "legacy_operator_id": "N3",
+      "paper_operator_id": "N3",
+      "category": "neutral",
+      "category_zh": "中性变化",
+      "name_zh": "兼容视图"
+    }
+  ]
+}

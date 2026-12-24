@@ -1,0 +1,6 @@
+pandas
+func_timeout
+chardet
+dashscope
+langgraph
+numpy

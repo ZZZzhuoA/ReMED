@@ -1,0 +1,4 @@
+﻿arm,input_content_tokens,mean_tokens,p95_tokens,max_tokens,compiled_history,original_history,fallback_history,maintenance_model_calls
+shared,61439736,2253.924795480392,7887,10215,13317,13398,81,0
+table_scope,75118944,2755.7483399977987,7965,12215,13299,13398,99,0
+field_notes,66530062,2440.664074250706,7898,10215,13317,13398,81,0
