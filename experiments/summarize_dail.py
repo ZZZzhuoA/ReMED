@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""H1-H3 tables for a full DAIL-SQL run over the frozen events (analysis plan sections 6-7).
+"""Summarize DAIL-SQL accuracy on the frozen single-change events.
 
-Questions are pooled within an operator; classes and the overall row weight operators
-equally. 95% intervals come from a paired bootstrap that resamples events within each
-operator (2000 draws, seed 0).
+Pool questions within each operator and weight operators equally across groups.
+Resample events within each operator using paired draws across memory conditions.
 """
 
 import argparse
@@ -14,6 +13,7 @@ import numpy as np
 
 from build_events import STALE
 
+WORK = Path(__file__).resolve().parents[1] / "work"
 ARMS = ("none", "stale", "checked", "repaired")
 FIELDS = ("n", "correct", "silent_error", "execution_error", "ref_true", "ref_known",
           "copied_stale", "flagged")
@@ -25,16 +25,16 @@ SCOPES = {
 }
 OPERATORS = ("S1", "S2", "S3", "S4", "S5", "D1", "D2", "D3", "D4", "D5", "R1", "A1",
              "N1", "N2", "N3")
-# Section 10, 2026-11-25 22:13.
+# Report the paper's categories while retaining the event files' operator IDs.
 CLASSES = {
-    "结构": ("S1", "S2", "S3", "S4"),
-    "表示": ("D1", "D2", "D3", "D5"),
-    "归属": ("R1", "D4", "A1", "S5"),
-    "无关（对照）": ("N1", "N2", "N3"),
+    "Structure": ("S1", "S2", "S3", "S4"),
+    "Representation": ("D1", "D2", "D3", "D5"),
+    "Scope and Source": ("R1", "D4", "A1", "S5"),
+    "Neutral": ("N1", "N2", "N3"),
 }
 VISIBILITY = {
-    "报错类": ("S1", "S2", "S3", "S4"),
-    "静默类": ("S5", "D1", "D2", "D3", "D4", "D5", "R1", "A1"),
+    "Execution failures": CLASSES["Structure"],
+    "Silent changes": ("S5", "D1", "D2", "D3", "D4", "D5", "R1", "A1"),
 }
 
 
@@ -152,7 +152,7 @@ def analyse(counts, draws_n, seed):
         units = {op: [op] for op in OPERATORS}
         units.update(CLASSES)
         units.update(VISIBILITY)
-        units["总体"] = OPERATORS
+        units["Overall"] = OPERATORS
         report[scope] = {name: stats for name, ops in units.items()
                          if (stats := unit_stats(draws, ops)) is not None}
     return report
@@ -167,12 +167,12 @@ def ci(v):
 
 
 def markdown(report, tag):
-    lines = [f"# DAIL-SQL 全量结果（{tag}）", "",
-             "准确率与差值单位为百分点；方括号是按事件聚类的配对 bootstrap 95% 区间。"
-             "算子内按题合并，类别与总体按算子等权。", ""]
-    lines += ["## H1 受伤题", "",
-              "| 单位 | 事件 | 题 | 无记忆 | 过期记忆 | 修复记忆 | 过期−修复 | 过期−无记忆 "
-              "| 过期组静默错误占比 | 过期组写出过期内容 | 无记忆组写出过期内容 |",
+    lines = [f"# DAIL-SQL results ({tag})", "",
+             "Rates are percentages and differences are in percentage points. Brackets show "
+             "95% paired bootstrap intervals over events. Each operator receives equal weight.", ""]
+    lines += ["## At-risk pairs", "",
+              "| Group | Events | Pairs | None | Stale | Oracle | Stale − Oracle | Stale − None "
+              "| Silent share of errors (Stale) | Stale references (Stale) | Stale references (None) |",
               "|---|---|---|---|---|---|---|---|---|---|---|"]
     for name, s in report["harm"].items():
         lines.append(f"| {name} | {s['events']} | {s['n']} | {pct(s['acc_none'][0])} "
@@ -180,28 +180,27 @@ def markdown(report, tag):
                      f"| {ci(s['stale-repaired'])} | {ci(s['stale-none'])} "
                      f"| {pct(s['silent_share_stale'])} | {pct(s['stale_ref_stale'])} "
                      f"| {pct(s['stale_ref_none'])} |")
-    lines += ["", "## H2 存在性校验（受伤题）", "",
-              "| 单位 | 校验改动提示的题 | 过期记忆 | 存在性校验 | 修复记忆 | 校验−过期 | 挽回比例 |",
+    lines += ["", "## Compilation filtering on at-risk pairs", "",
+              "| Group | Prompts changed (%) | Stale | Checked | Oracle | Checked − Stale | Recovery (%) |",
               "|---|---|---|---|---|---|---|"]
-    for name in ("报错类", "静默类", *VISIBILITY["报错类"], *VISIBILITY["静默类"], "总体"):
+    for name in (*VISIBILITY, *VISIBILITY["Execution failures"], *VISIBILITY["Silent changes"], "Overall"):
         s = report["harm"].get(name)
         if s:
-            rec = ci(s["recovered"]) if s["recovered"] else "分母区间含 0，不报告"
+            rec = ci(s["recovered"]) if s["recovered"] else "N/A (denominator interval includes zero)"
             lines.append(f"| {name} | {pct(s['flagged'])} | {pct(s['acc_stale'][0])} "
                          f"| {pct(s['acc_checked'][0])} | {pct(s['acc_repaired'][0])} "
                          f"| {ci(s['checked-stale'])} | {rec} |")
-    lines += ["", "## H3 净收益与掩盖（总体行，算子等权）", "",
-              "| 题集 | 题 | 无记忆 | 过期记忆 | 存在性校验 | 修复记忆 | 过期−无记忆 |",
+    lines += ["", "## Accuracy by evaluation subset", "",
+              "| Subset | Pairs | None | Stale | Checked | Oracle | Stale − None |",
               "|---|---|---|---|---|---|---|"]
-    for scope, label in (("all", "全部 eval 题"), ("untouched", "未受影响题"),
-                         ("harm", "受伤题")):
-        s = report[scope]["总体"]
+    for scope, label in (("all", "All pairs"), ("untouched", "Unaffected"), ("harm", "At risk")):
+        s = report[scope]["Overall"]
         lines.append(f"| {label} | {s['n']} | {pct(s['acc_none'][0])} | {pct(s['acc_stale'][0])} "
                      f"| {pct(s['acc_checked'][0])} | {pct(s['acc_repaired'][0])} "
                      f"| {ci(s['stale-none'])} |")
-    lines += ["", "## 阴性对照：全部 eval 题", "",
-              "| 算子 | 题 | 无记忆 | 过期记忆 | 修复记忆 | 过期−修复 |", "|---|---|---|---|---|---|"]
-    for name in (*CLASSES["无关（对照）"], "无关（对照）"):
+    lines += ["", "## Neutral controls over all evaluation pairs", "",
+              "| Operator | Pairs | None | Stale | Oracle | Stale − Oracle |", "|---|---|---|---|---|---|"]
+    for name in (*CLASSES["Neutral"], "Neutral"):
         s = report["all"].get(name)
         if s:
             lines.append(f"| {name} | {s['n']} | {pct(s['acc_none'][0])} | {pct(s['acc_stale'][0])} "
@@ -211,7 +210,7 @@ def markdown(report, tag):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--runs", type=Path, default=Path("../dail_runs"))
+    parser.add_argument("--runs", type=Path, default=WORK / "dail")
     parser.add_argument("--tag", default="qwen")
     parser.add_argument("--draws", type=int, default=2000)
     parser.add_argument("--seed", type=int, default=0)

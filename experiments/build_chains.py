@@ -14,10 +14,9 @@ snapshot and can only open a chain; A1 and S5 (answer change, retired copy) and 
 are left out. So are questions whose v0 answer may not reproduce: the SQL reads 'now', runs
 longer than 10 s on v0, or depends on unspecified row order (reversed scan order, a tie at
 the LIMIT boundary, a tie at a bare MIN/MAX, DISTINCT ordered by a column it does not
-output); --stability marks them in stability.json for chains generated before this rule, and
-usable_chain() then cuts such a chain before its first step left below --min-coverage.
-Snapshots are discarded; spec.json replays them deterministically, and
---replay re-migrates the gold of existing chains without choosing new steps.
+output). Stability is checked when a chain is generated. Each retained step must
+meet --min-coverage on both sides of the split. The builder discards temporary
+snapshots and records the operators and targets in spec.json.
 
 Chain kinds:
   independent  every step targets a table that no earlier step touched or created
@@ -35,7 +34,6 @@ import shutil
 import sqlite3
 import sys
 import tempfile
-import threading
 import time
 
 import sqlglot
@@ -145,34 +143,10 @@ def grown(source, k, path):
     return path
 
 
-_growing, _guard = {}, threading.Lock()
-
-
-def shared_growth(source, k, cache):
-    """grown(source, k) built once per process under cache and left read-only, since it
-    depends on nothing else and chain operators only write their after snapshot."""
-    path = cache / f"{source.stem}.grown{k}.sqlite"
-    with _guard:
-        lock = _growing.setdefault(path, threading.Lock())
-    with lock:
-        if not path.exists():
-            cache.mkdir(parents=True, exist_ok=True)
-            partial = path.with_name(path.name + ".partial")
-            partial.unlink(missing_ok=True)
-            grown(source, k, partial)
-            partial.chmod(0o444)
-            partial.rename(path)
-    return path
-
-
-def growth_snapshots(spec, source, k, folder, cache=None):
-    """With data growth: the logical database when memories were written (L0) and at step k
-    (Lk), both as the first step's before snapshot (which R1 edits), and the physical v_k:
-    the chain's first k operators applied to the step k data. With cache, the grown copies
-    are shared across chains (shared_growth)."""
+def growth_snapshots(spec, source, k, folder):
+    """Build the logical snapshots at write time and step k, and the migrated database."""
     def data(j):
-        return (shared_growth(source, j, cache) if cache
-                else grown(source, j, folder / f"grown{j}.sqlite"))
+        return grown(source, j, folder / f"grown{j}.sqlite")
 
     first = spec["steps"][0]
     l0 = data(0)
@@ -441,28 +415,6 @@ def chain_context(db_id, source, base_ctx, state, current, k, min_coverage):
     return step_context(db_id, current, alive, min_coverage)
 
 
-def replay_chain(spec, source, base_ctx, workdir, min_coverage):
-    """Re-migrate the gold of an existing chain: the same operators and targets in order."""
-    state = new_state(base_ctx)
-    current, current_dir = source, None
-    try:
-        for step in spec["steps"]:
-            k, op = step["step"], OPERATORS[step["operator"]]
-            ctx = chain_context(spec["db_id"], source, base_ctx, state, current, k, min_coverage)
-            folder = Path(tempfile.mkdtemp(dir=workdir, prefix=f".chain-{k}-"))
-            after, _, results = apply_step(op, step["target"], ctx, state, folder, k == 1)
-            advance(state, results, k)
-            if current_dir is not None:
-                shutil.rmtree(current_dir)
-            current, current_dir = after, folder
-            print(f"    step {k}: {op.key} {step['target']['table']}, "
-                  f"alive {sum(not s.get('dropped') for s in state.values())}", file=sys.stderr)
-    finally:
-        if current_dir is not None:
-            shutil.rmtree(current_dir, ignore_errors=True)
-    return state
-
-
 def build_chain(args, db_id, source, base_ctx, kind, seed, used_openers, workdir):
     state = new_state(base_ctx)
     steps, touched, created, last_column = [], set(), set(), None
@@ -549,20 +501,11 @@ def chain_summary(steps, state):
         "per_step": per_step}
 
 
-def unstable_ids(folder):
-    path = folder / "stability.json"
-    return {int(qid) for qid in json.loads(path.read_text(encoding="utf-8"))} if path.exists() else set()
-
-
 def usable_chain(folder, min_coverage):
-    """A chain without the questions its database's stability.json lists, cut before the
-    first step left with fewer than min_coverage verified affected questions in a split.
-    Returns (spec, state, per-step summary); fewer than 2 steps means the chain is unused."""
+    """Read the longest prefix meeting the coverage threshold on both splits."""
     spec = json.loads((folder / "spec.json").read_text(encoding="utf-8"))
-    unstable = unstable_ids(folder.parent.parent)
-    state = {x["question_id"]: {"record": x, "steps": x["steps"]}
-             for x in json.loads((folder / "questions.json").read_text(encoding="utf-8"))
-             if x["question_id"] not in unstable}
+    records = json.loads((folder / "questions.json").read_text(encoding="utf-8"))
+    state = {x["question_id"]: {"record": x, "steps": x["steps"]} for x in records}
     per_step = chain_summary(spec["steps"], state)["per_step"]
     length = next((k for k, s in enumerate(per_step)
                    if min(s.get("touched_warmup", 0), s.get("touched_eval", 0)) < min_coverage),
@@ -596,27 +539,7 @@ def report(out, min_coverage):
         print(f"{spec['chain_id']}\t{ops}\t{' '.join(cells)}")
     for (kind, k), t in sorted(totals.items()):
         print(f"{kind} step {k}: {t['chains']} chains, stale {t['stale']}/{t['alive']}")
-    print(f"unused after the stability filter: {len(unused)} {' '.join(unused)}")
-
-
-def stability(out, source):
-    """Write out/stability.json: v0 questions of the chains under out whose answer may not
-    reproduce, with the reason."""
-    questions = {}
-    for path in sorted(out.glob("chains/*/questions.json")):
-        for x in json.loads(path.read_text(encoding="utf-8")):
-            if x["steps"] and x["steps"][0].get("reason") != "gold fails before the step":
-                questions[x["question_id"]] = x["before_sql"]
-    found = {}
-    with closing(connect(source)) as db:
-        for qid, sql in sorted(questions.items()):
-            reason = instability(db, sql)
-            if reason:
-                found[str(qid)] = reason
-    write_json(out / "stability.json", found)
-    print(f"{len(found)}/{len(questions)} unstable: {dict(Counter(found.values()))}",
-          file=sys.stderr)
-
+    print(f"unused after coverage checks: {len(unused)} {' '.join(unused)}")
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -634,22 +557,12 @@ def main():
     parser.add_argument("--attempts", type=int, default=12, help="Targets tried per step")
     parser.add_argument("--per-op-tries", type=int, default=2,
                         help="Targets per operator considered at each step")
-    parser.add_argument("--replay", type=Path,
-                        help="Re-migrate the gold of the chains under this directory instead")
-    parser.add_argument("--stability", action="store_true",
-                        help="Write stability.json for the chains of one database (--dbs) under --out")
     args = parser.parse_args()
     if args.report:
         report(args.out, args.min_coverage)
         return
     if args.bird is None:
         parser.error("--bird is required")
-    if args.stability:
-        if not args.dbs or len(args.dbs) != 1:
-            parser.error("--stability takes exactly one database in --dbs")
-        db_id = args.dbs[0]
-        stability(args.out, args.bird / "train_databases" / db_id / f"{db_id}.sqlite")
-        return
 
     bird, out = args.bird.resolve(), args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -671,21 +584,11 @@ def main():
         index[chain_id] = {"db_id": db_id, "kind": kind, **chain_summary(steps, state)}
         write_json(index_path, index)
 
-    specs = ([json.loads(p.read_text(encoding="utf-8")) for p in sorted(args.replay.glob("chains/*/spec.json"))]
-             if args.replay else [])
     for db_id in db_ids:
         source = bird / "train_databases" / db_id / f"{db_id}.sqlite"
         base_ctx = load_context(db_id, source, [q for q in questions if q["db_id"] == db_id],
                                 args.min_coverage)
         print(f"[{db_id}] {len(base_ctx.questions)} questions", file=sys.stderr)
-        if args.replay:
-            for spec in specs:
-                if spec["db_id"] != db_id or spec["chain_id"] in index:
-                    continue
-                print(f"  {spec['chain_id']} (replay)", file=sys.stderr)
-                state = replay_chain(spec, source, base_ctx, out, args.min_coverage)
-                save(spec["chain_id"], db_id, spec["kind"], spec["steps"], state)
-            continue
         with closing(connect(source)) as db:
             for q in base_ctx.questions:
                 if q.error is None and (reason := instability(db, q.sql)):

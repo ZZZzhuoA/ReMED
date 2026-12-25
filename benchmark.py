@@ -32,9 +32,12 @@ def verify(folder):
 def build(args):
     dbs = {item["db_id"] for item in read(args.bird / "train.json")}
     ordered = sorted(dbs, key=lambda x: hashlib.sha256(x.encode()).hexdigest())
-    if len(dbs) != 69 or set(ordered[20:]) != set(CONFIG["candidate_holdout"]):
-        raise ValueError("Expected the BIRD Train release with the registered 20/49 split")
-    ids = ordered[:20] if args.split == "development" else ordered[20:]
+    split = CONFIG["train_split"]
+    development, holdout = ordered[:split["development"]], ordered[split["development"]:]
+    if (len(dbs) != split["total"] or len(holdout) != split["holdout"]
+            or set(holdout) != set(CONFIG["candidate_holdout"])):
+        raise ValueError("BIRD Train candidate split differs from configs/bird.json")
+    ids = development if args.split == "development" else holdout
     if args.db:
         if args.db not in ids:
             raise ValueError(f"Database outside the {args.split} split")

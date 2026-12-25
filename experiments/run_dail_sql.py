@@ -399,7 +399,7 @@ def main():
     p.add_argument("--bird", type=Path, required=True, help="BIRD dev folder with dev_databases/")
     p.add_argument("--events", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
-    p.add_argument("--dail", type=Path, default=Path("../third_party/DAIL-SQL"))
+    p.add_argument("--dail", type=Path, default=Path(__file__).resolve().parents[1] / "third_party/DAIL-SQL")
     p.add_argument("--evidence", action="store_true", help="Append BIRD evidence as DAIL-SQL does")
     p.add_argument("event_ids", nargs="+")
     r = sub.add_parser("run", help="Query the model and grade on the post-change snapshot")

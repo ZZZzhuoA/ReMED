@@ -2,9 +2,10 @@
 from copy import deepcopy
 from contextlib import closing
 
-from .ablations import Unguarded, notes, prune
-from .graph import Graph, cols
-from .observations import capture, connect
+from .ablations import Plurality, notes, prune
+from .fragments import cols
+from .graph import Graph
+from .observations import connect
 
 
 def schema_sql(snapshot):
@@ -17,7 +18,7 @@ def schema_sql(snapshot):
         return "\n".join(sql.rstrip().rstrip(";") + ";" for (sql,) in ddl)
 
 
-def maintain(bank, current, ddl, *, variant="remed", version="current"):
+def maintain(bank, current, ddl, *, variant="remed"):
     """Return (successful rewrites, diagnostics). Omissions stay explicit.
 
     Use the same write-time bank for every variant. In the full-table setting,
@@ -32,7 +33,6 @@ def maintain(bank, current, ddl, *, variant="remed", version="current"):
         for slot in entry["slots"]:
             if variant == "no_witness":
                 slot["witnesses"] = []
-                slot["scoped"] = False
             if variant in ("remed", "table_pruned"):
                 columns = cols(prepared["schema"][slot["table"]])
                 slot["fields"] = {name: ["output"] for name in columns}
@@ -40,8 +40,8 @@ def maintain(bank, current, ddl, *, variant="remed", version="current"):
                     for name in columns:
                         row.setdefault(name, None)
 
-    cls = Unguarded if variant == "no_conflict" else Graph
-    graph = cls(version, prepared, current, ddl)
+    cls = Plurality if variant == "no_conflict" else Graph
+    graph = cls(prepared, current, ddl)
     try:
         pool, trace = graph.apply(share=variant != "local")
         info = {"unsupported": bank["unsupported"], "trace": trace}

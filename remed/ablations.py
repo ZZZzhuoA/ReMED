@@ -1,15 +1,17 @@
 """Development controls from the registered field and display experiments."""
 from collections import Counter, defaultdict
 
-from .graph import Graph, ID, cols, q
+from .fragments import cols, q
+from .graph import Graph, ID
 
 
-class Unguarded(Graph):
+class Plurality(Graph):
+ """Field-only voting control retained under the original no_conflict CLI name."""
  def decide(self,i,j,f,share):
-    key,r,pairs=self.local[i,j,f]
+    key,r,_=self.local[i,j,f]
     if r:return r,[],'local'
     own=self.bank['entries'][i]['identity']
-    donors=[(u,v) for h,(u,v,p,c) in self.evidence[key].items() if h!=own and v]
+    donors=[(u,v) for h,(u,v) in self.evidence[key].items() if h!=own and v]
     if not donors:return ID,[],'none'
     chosen,count=sorted(Counter(r for _,r in donors).items(),key=lambda x:(-x[1],repr(x[0])))[0]
     if count<2:return ID,[],'low_support'
@@ -29,7 +31,7 @@ def notes(g,bank,a):
             path=g.cat.field(t,f)
             if not path or (t,f,path) not in g.nodes:continue
             v,y,k,p=path
-            g.local[i,j,f]=((t,f,path),None,[])
+            g.local[i,j,f]=((t,f,path),None,0)
             try:r,donors,reason=g.decide(i,j,f,True)
             finally:del g.local[i,j,f]
             if r==ID and not k and y==f:continue

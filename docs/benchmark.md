@@ -43,7 +43,9 @@ python prepare_case.py --bird inputs/bird-dev --case work/events/events/student_
 
 ## BIRD Train sequences
 
-Sort the 69 unique database IDs by the SHA-256 digest of their UTF-8 bytes. The first 20 are development candidates and the other 49 are holdout candidates. Membership is checked against `configs/bird.json`. Of the latter, 44 databases have eligible sequences at step three.
+`benchmark.py train` sorts the 69 unique database IDs by the SHA-256 digest of their UTF-8 bytes. It checks the split sizes against `train_split` in [configs/bird.json](../configs/bird.json). The first 20 databases form the development split. The remaining 49 must match `candidate_holdout` exactly.
+
+The fields `eligible_development_three_step` and `eligible_holdout_three_step` record the 17 development and 44 holdout databases that qualified at step three in the original run. The builder processes the entire requested split unless restricted with `--db`. It does not filter candidates by these lists or revalidate three-step eligibility from them.
 
 ```bash
 python benchmark.py train --split holdout --bird inputs/bird-train --db talkingdata --out work/holdout

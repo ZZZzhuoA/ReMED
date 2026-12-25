@@ -1,7 +1,8 @@
 """Version-local logical memory. No imports from benchmark or prior repair engines."""
-import re,math,sqlite3,hashlib,random,datetime,json
-from collections import defaultdict,Counter
-from functools import lru_cache
+import hashlib
+import random
+import re
+from collections import defaultdict
 import sqlglot as sg
 from sqlglot import exp
 from sqlglot.optimizer.scope import traverse_scope
@@ -23,8 +24,8 @@ def tag(c):
 def split(sql,old):
     tree=sg.parse_one(sql,read='sqlite')
     if not isinstance(tree,exp.Query):raise ValueError('not a query')
-    scopes=list(traverse_scope(tree));slots=[];byalias={};frags=[]
-    for idx,s in enumerate(scopes):
+    scopes=list(traverse_scope(tree));slots=[];byalias={}
+    for s in scopes:
         m=byalias[id(s)]={}
         for alias,(_,t) in s.selected_sources.items():
             a=alias.lower();m[a]=None
@@ -32,13 +33,8 @@ def split(sql,old):
             tab=t.name.lower()
             if t.db or tab not in old:raise ValueError('unknown physical source')
             p=t.this.meta
-            slot=dict(scope=idx,table=tab,alias=a,explicit=bool(t.alias),lo=p['start'],hi=p['end']+1,guards={},fields=defaultdict(set))
+            slot=dict(table=tab,explicit=bool(t.alias),lo=p['start'],hi=p['end']+1,guards={},fields=defaultdict(set))
             m[a]=slot;slots.append(slot)
-        if not isinstance(s.expression,exp.Select):continue
-        for part in ('expressions','joins','where','group','having','order','limit','distinct'):
-            v=s.expression.args.get(part)
-            for x in v if isinstance(v,list) else ([v] if v else []):
-                frags.append(dict(scope=idx,kind=part,expression=x.sql(dialect='sqlite')))
     for s in scopes:
         m=byalias[id(s)]
         w=s.expression.args.get('where')
@@ -73,13 +69,14 @@ def split(sql,old):
                             for f in cols(old[v['table']]):v['fields'][f].add('star')
     slots.sort(key=lambda v:v['lo']);last=0;pieces=[]
     for v in slots:
-        if v['lo']<last:raise ValueError('overlapping bindings')
-        pieces.append(sql[last:v['lo']]);last=v['hi']
+        lo,hi=v.pop('lo'),v.pop('hi')
+        if lo<last:raise ValueError('overlapping bindings')
+        pieces.append(sql[last:lo]);last=hi
         v['fields']={f:sorted(r) for f,r in v['fields'].items()}
-        v['raw']=sql[v['lo']:last]
+        v['raw']=sql[lo:hi]
     pieces.append(sql[last:])
     if not slots:raise ValueError('no sources')
-    return dict(parts=pieces,slots=slots,fragments=frags)
+    return dict(parts=pieces,slots=slots)
 def write_history(hist,sqls):
     bank=dict(schema=schema(hist),entries={},unsupported={})
     for i,sql in sqls.items():
@@ -94,7 +91,6 @@ def write_history(hist,sqls):
             rng=random.Random(token((entry['identity'],t)))
             support=[j for j,row in enumerate(d['rows']) if all(str(row[cols(d).index(k)])==v for k,v in s['guards'].items())]
             # Prefer concrete witnesses for the actual condition. If absent, keep general samples only.
-            s['scoped']=bool(support and s['guards'])
             support=support or list(range(len(d['rows'])))
             selected=rng.sample(support,min(16,len(support)))
             s['anchors']=key

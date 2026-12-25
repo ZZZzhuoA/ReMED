@@ -1,4 +1,11 @@
-from .catalog import *
+import re
+import sqlite3
+from collections import defaultdict
+
+from .catalog import Catalog, unique
+from .fragments import cols, q, token
+
+
 def check_db(ddl):
     db=sqlite3.connect(':memory:')
     db.execute('pragma trusted_schema=OFF')
@@ -9,49 +16,52 @@ def check_db(ddl):
     return db
 ID=('id',None)
 class Graph:
-    def __init__(self,version,bank,current,ddl):
-        self.version=version;self.bank=bank;self.db=check_db(ddl)
-        self.cat=Catalog(bank['schema'],current,self.db)
-        self.evidence=defaultdict(dict);self.local={};self.context={}
-        self.nodes=defaultdict(list);self.changes=Counter()
-        for i,entry in bank['entries'].items():
-            for j,s in enumerate(entry['slots']):
-                t=s['table']
-                if not self.cat.names.get(t):continue
-                self.nodes[(t,'*')].append([i,j,'scope'])
-                for f,roles in s['fields'].items():
-                    path=self.cat.field(t,f)
-                    if not path:continue
-                    key=(t,f,path)
-                    rule,pairs,count=self.cat.infer(s,f)
-                    self.nodes[key].append([i,j,roles])
-                    self.local[i,j,f]=(key,rule,pairs)
-                    # A duplicate query or self-join never supplies an extra vote.
-                    self.context[i,j]=tuple(sorted(s['guards'].items())) if s['scoped'] else ()
-                    if pairs:self.evidence[key][entry['identity']]=(i,rule,pairs,self.context[i,j])
-    def decide(self,i,j,f,share):
-        key,r,pairs=self.local[i,j,f]
-        if r:return r,[],('identity' if r==ID else 'local')
-        if not share:return ID,[],'unconfirmed'
-        own=self.bank['entries'][i]['identity']
-        donors={h:v for h,v in self.evidence[key].items() if h!=own}
-        opinions={v[1] for v in donors.values() if v[1]}
-        reason='shared'
-        if len(opinions)>1:
-            # Split on a sufficient predicate context. Reject disagreeing or unobserved leaves.
-            ctx=self.context.get((i,j),())
-            if not ctx:return ID,[],'ambiguous'
-            donors={h:v for h,v in donors.items() if v[3]==ctx}
-            opinions={v[1] for v in donors.values() if v[1]}
-            if len(opinions)!=1:return ID,[],'ambiguous'
-            reason='context_split'
-        if not opinions or ID in opinions:return ID,[],'no_change'
-        rule=next(iter(opinions))
-        if not self.cat.valid(rule,pairs):return ID,[],'local_veto'
-        if any(not self.cat.valid(rule,v[2]) for v in donors.values()):return ID,[],'donor_veto'
-        ids=sorted({h for h,v,_,_ in donors.values() if v==rule})
-        if len(ids)<2:return ID,[],'low_support'
-        return rule,ids,reason
+    """Index local decisions once. Borrowed rules never become evidence."""
+
+    def __init__(self, bank, current, ddl):
+        self.bank = bank
+        self.db = check_db(ddl)
+        self.cat = Catalog(bank['schema'], current)
+        self.local = {}
+        self.evidence = defaultdict(dict)
+        self.nodes = set()
+        for i, entry in bank['entries'].items():
+            for j, slot in enumerate(entry['slots']):
+                table = slot['table']
+                if not self.cat.names.get(table):
+                    continue
+                for field in slot['fields']:
+                    path = self.cat.field(table, field)
+                    if not path:
+                        continue
+                    key = (table, field, path)
+                    rule, pairs = self.cat.infer(slot, field)
+                    self.nodes.add(key)
+                    self.local[i, j, field] = (key, rule, len(pairs))
+                    # Repeated SQL and self-joins occupy one position per dependency.
+                    if pairs:
+                        self.evidence[key][entry['identity']] = (i, rule)
+
+    def decide(self, i, j, f, share):
+        """Prefer a local rule, then require unanimity among other confirmed SQLs."""
+        key, local, _ = self.local[i, j, f]
+        if local is not None:
+            return local, [], 'local'
+        if not share:
+            return ID, [], 'off'
+        own = self.bank['entries'][i]['identity']
+        votes = {h: rule for h, (_, rule) in self.evidence[key].items()
+                 if h != own and rule is not None}
+        rules = set(votes.values())
+        if len(rules) > 1:
+            return ID, [], 'disagree'
+        if len(votes) < 2:
+            return ID, [], 'low_support'
+        rule = next(iter(rules))
+        if rule == ID:
+            return ID, [], 'identity'
+        return rule, sorted(votes), 'agreed'
+
     def source(self,i,j,s,share,log):
         t=s['table'];cat=self.cat;u,flag,archive=cat.access(t)
         fields=s['fields'];joins={};select=[];changed=bool(flag or archive)
@@ -77,7 +87,7 @@ class Graph:
             expr=cat.sql(r,alias+'.'+q(y))
             select.append(expr+' AS '+q(f))
             changed|=bool(k or f!=y or r!=ID)
-            log.append(dict(slot=j,field=f,path=path,rule=r,donors=ids,reason=reason,n=len(self.local[i,j,f][2])))
+            log.append(dict(slot=j,field=f,path=path,rule=r,donors=ids,reason=reason,n=self.local[i,j,f][2]))
         if not changed and u==t:return s['raw']
         suffix='' if s['explicit'] else ' AS '+s['raw']
         if not changed:return tab+suffix
@@ -99,6 +109,4 @@ class Graph:
             except (sqlite3.Error,ValueError,KeyError,TypeError) as exc:
                 audit[i]=dict(ok=False,reason=str(exc)[:160],trace=records)
         return result,audit
-    def export(self):
-        return dict(version=self.version,dependencies=[[list(k),v] for k,v in self.nodes.items()],sources=self.cat.names)
     def close(self):self.db.close()

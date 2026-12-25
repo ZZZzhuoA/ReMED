@@ -64,14 +64,6 @@ def run(db, sql, timeout=30):
         db.set_progress_handler(None, 0)
 
 
-def compile_error(db, sql):
-    """Prepare a query without running it. Return the SQLite error, if any."""
-    try:
-        db.execute("EXPLAIN " + sql).fetchone()
-        return None
-    except sqlite3.Error as exc:
-        return str(exc)
-
 
 def tables(db):
     return [row[0] for row in db.execute(

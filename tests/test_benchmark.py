@@ -84,11 +84,16 @@ class BenchmarkTests(unittest.TestCase):
             prepare(event, bird, dest)
             self.assertTrue(read(dest / "rewrites.json")["remed"])
             self.assertTrue(set(read(dest / "history.json")).isdisjoint(read(dest / "questions.json")))
+            questions = read(bird / "train.json")
+            questions.append(dict(db_id="store", question_id=999, question="Today?",
+                                  SQL="SELECT date('now') FROM orders LIMIT 1"))
+            (bird / "train.json").write_text(json.dumps(questions), encoding="utf8")
             chains = root / "chains"
             cli("build_chains.py", "--bird", bird, "--dbs", "store", "--out", chains,
                 "--length", "3", "--per-kind", "1", "--kinds", "independent")
             chain = chains / "chains" / "store__independent__0"
             self.assertEqual(len(read(chain / "spec.json")["steps"]), 3)
+            self.assertNotIn(999, {r["question_id"] for r in read(chain / "questions.json")})
             prepare(chain, bird, root / "step3", step=3, joint_inputs=True)
             for row in read(root / "step3" / "conflicts.json"):
                 self.assertTrue({"gold", "gold_sql", "outcome"}.isdisjoint(row))

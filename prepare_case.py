@@ -84,11 +84,9 @@ def chain(folder, bird, scratch, step, growth, joint_inputs):
     with closing(connect(old)) as pre, closing(connect(current)) as post, \
             (closing(connect(logical)) if logical else nullcontext()) as ref:
         def side(name):
-            records, excluded = chain_memories(state, step, pre, post, ref if growth else None,
-                                                split=name)
+            records, excluded, conflicts = chain_memories(
+                state, step, pre, post, ref, split=name, joint_inputs=joint_inputs)
             if joint_inputs and name == "warmup":
-                allowed = ("question_id", "question", "sql", "recorded", "now", "now_error")
-                conflicts = [{k: row[k] for k in allowed} for row in records if row["conflict"]]
                 def encode(value):
                     if isinstance(value, bytes):
                         return {"_blob": base64.b64encode(value).decode()}
@@ -146,7 +144,7 @@ def prepare(folder, bird, out, step=None, fixed=False, frozen=False, joint_input
         original = {i: r["sql"] for i, r in history.items()}
         bank = write_history(capture(old), original)
         profile, ddl = capture(current), schema_sql(current)
-        pool, audit = maintain(bank, profile, ddl, version=cid)
+        pool, audit = maintain(bank, profile, ddl)
         dest = scratch / "prepared"
         dest.mkdir()
         if joint_inputs:

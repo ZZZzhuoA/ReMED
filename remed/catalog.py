@@ -1,4 +1,10 @@
-from .fragments import *
+import datetime
+import math
+import re
+
+from .fragments import cols, norm, q, rows
+
+
 def compatible(t,u):
     a,b=norm(t),norm(u)
     return a==b or (len(a)>1 and (b.endswith(a) or b.startswith(a)))
@@ -22,8 +28,8 @@ def relation(t,old,cur):
 def unique(d,c):
     return d['pk']==[c]
 class Catalog:
-    def __init__(self,old,cur,db):
-        self.old=old;self.cur=cur;self.db=db
+    def __init__(self,old,cur):
+        self.old=old;self.cur=cur
         self.names={t:relation(t,old,cur) for t in old}
         self.data={u:rows(d) for u,d in cur.items()}
         self.dicts={}
@@ -111,11 +117,10 @@ class Catalog:
         except (ValueError,TypeError,OverflowError,OSError):return False
     def infer(self,s,c):
         t=s['table'];pairs=self.aligned(s,c);link=self.field(t,c)
-        if not link:return None,[],0
-        if not pairs:return None,pairs,0
+        if not link or not pairs:return None,pairs
         support=len(set(pairs))
         if self.valid(('id',None),pairs):
-            return (('id',None) if support>=2 else None),pairs,support
+            return (('id',None) if support>=2 else None),pairs
         proposals=[('iso8',None),('space',None),('epoch','%Y-%m-%d'),('epoch','%Y-%m-%d %H:%M:%S')]
         for a,b in pairs:
             if isinstance(a,(int,float)) and isinstance(b,(int,float)) and a:
@@ -125,8 +130,8 @@ class Catalog:
         for u in self.dicts:
             if u!=link[0]:proposals.append(('lookup',u))
         good=[r for r in proposals if self.valid(r,pairs)]
-        if len(good)==1 and (support>=2 or (good[0][0]=='lookup' and support==1)):return good[0],pairs,support
-        return None,pairs,support
+        if len(good)==1 and (support>=2 or (good[0][0]=='lookup' and support==1)):return good[0],pairs
+        return None,pairs
     def sql(self,r,expr):
         name,x=r
         if name=='id':return expr

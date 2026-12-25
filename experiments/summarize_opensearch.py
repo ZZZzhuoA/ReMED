@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
-"""Generalization table for OpenSearch-SQL (analysis plan section 7, table 5).
+"""Compare OpenSearch-SQL and DAIL-SQL on the 95 silent-change events.
 
-Scope (section 10, 2026-11-25 22:40): the 95 silent-class events; harmed questions in the
-none/stale/repaired treatments, frozen untouched controls in none/stale. Pooling and the
-event-clustered bootstrap follow summarize_dail.py. DAIL-SQL (Qwen) is graded on exactly the
-same questions with the same bootstrap draws, so the two systems can be compared pairwise.
-An empty vote is a pipeline failure: counted as missing and left out of the denominators
-(section 9).
+Use none, stale and repaired for at-risk pairs and none and stale for unaffected
+controls. Match DAIL-SQL records by question and condition and share bootstrap
+draws across systems. Count empty OpenSearch-SQL votes as missing and exclude
+them from that system's accuracy denominators.
 """
 
 import argparse
@@ -15,7 +13,7 @@ from pathlib import Path
 
 import numpy as np
 
-from summarize_dail import CLASSES, VISIBILITY, ci, pct, ratio
+from summarize_dail import CLASSES, VISIBILITY, WORK, ci, pct, ratio
 
 ARMS = ("none", "stale", "repaired")
 SCOPE_ARMS = {"harm": ARMS, "controls": ("none", "stale")}
@@ -23,9 +21,10 @@ SYSTEMS = ("OpenSearch-SQL", "DAIL-SQL")
 FIELDS = ("n", "correct", "silent_error", "execution_error", "ref_true", "ref_known",
           "copied_stale", "missing")
 F = {name: i for i, name in enumerate(FIELDS)}
-OPERATORS = VISIBILITY["静默类"]
+OPERATORS = VISIBILITY["Silent changes"]
 UNITS = {**{op: (op,) for op in OPERATORS},
-         "表示": CLASSES["表示"], "归属": CLASSES["归属"], "静默类": OPERATORS}
+         "Representation": CLASSES["Representation"],
+         "Scope and Source": CLASSES["Scope and Source"], "Silent changes": OPERATORS}
 GAPS = {"harm": (("stale", "repaired"), ("stale", "none"), ("repaired", "none")),
         "controls": (("stale", "none"),)}
 
@@ -160,21 +159,23 @@ def integrity(root, logs, exclude):
 
 
 def markdown(report, checks, title):
-    sys_os, sys_dail = SYSTEMS
+    sys_os = SYSTEMS[0]
     lines = [f"# {title}", "",
-             "准确率与差值单位为百分点；方括号是按事件聚类的配对 bootstrap 95% 区间，两个系统共用同一组重抽样。"
-             "算子内按题合并，类别与总体按算子等权。DAIL-SQL 一行是 Qwen 版 DAIL-SQL 在完全相同的题上的结果。", "",
-             "## 完整性", ""]
+             "Rates are percentages and differences are in percentage points. Brackets show "
+             "95% paired bootstrap intervals over events. Both systems use the same question "
+             "IDs and bootstrap draws. Each operator receives equal weight.", "",
+             "## Pipeline checks", ""]
     for scope, arms in SCOPE_ARMS.items():
-        s = report[scope]["静默类"][sys_os]
-        lines.append(f"- {scope}：{s['n']} 题；" + "；".join(
-            f"{arm} 组缺失 {s['missing'][arm]}、截断 {checks[scope][arm]['truncated']}"
+        s = report[scope]["Silent changes"][sys_os]
+        lines.append(f"- {scope} ({s['n']} pairs) — " + ", ".join(
+            f"{arm} ({s['missing'][arm]} missing, {checks[scope][arm]['truncated']} truncated)"
             for arm in arms))
-    lines += [f"- 示例改写失败（只展示原 SQL）：{checks['parse_failures']} 条",
-              "- 截断数来自各组 drive.log；续跑的组只保留续跑部分的日志，因此是下限。", "",
-              "## 受伤题", "",
-              "| 单位 | 系统 | 事件 | 题 | 无记忆 | 过期记忆 | 修复记忆 | 过期−修复 | 过期−无记忆 "
-              "| 过期组静默错误占比 | 过期组写出过期内容 | 无记忆组写出过期内容 | 过期组照抄旧答案 |",
+    lines += [f"- {checks['parse_failures']} example parse failures (original SQL shown).",
+              "- Truncation counts are lower bounds because resumed runs retain only the latest drive.log.", "",
+              "## At-risk pairs", "",
+              "| Group | System | Events | Pairs | None | Stale | Oracle | Stale − Oracle | Stale − None "
+              "| Silent share of errors (Stale) | Stale references (Stale) | Stale references (None) "
+              "| Stale answer reproduced (Stale) |",
               "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for name, entry in report["harm"].items():
         for system in SYSTEMS:
@@ -185,16 +186,16 @@ def markdown(report, checks, title):
                 f"| {ci(s['stale-repaired'])} | {ci(s['stale-none'])} "
                 f"| {pct(s['silent_share_stale'])} | {pct(s['stale_ref_stale'])} "
                 f"| {pct(s['stale_ref_none'])} | {pct(s['copied_stale'])} |")
-    lines += ["", "## 对照题（未受影响）", "",
-              "| 单位 | 系统 | 题 | 无记忆 | 过期记忆 | 过期−无记忆 |", "|---|---|---|---|---|---|"]
+    lines += ["", "## Unaffected controls", "",
+              "| Group | System | Pairs | None | Stale | Stale − None |", "|---|---|---|---|---|---|"]
     for name, entry in report["controls"].items():
         for system in SYSTEMS:
             s = entry[system]
             lines.append(f"| {name} | {system} | {s['n']} | {pct(s['acc_none'][0])} "
                          f"| {pct(s['acc_stale'][0])} | {ci(s['stale-none'])} |")
-    lines += ["", "## 系统差（OpenSearch-SQL − DAIL-SQL）", "",
-              "| 单位 | 受伤题 过期记忆 | 受伤题 修复记忆 | 受伤题 过期−修复 | 受伤题 过期−无记忆 "
-              "| 对照题 过期−无记忆 |", "|---|---|---|---|---|---|"]
+    lines += ["", "## System differences (OpenSearch-SQL − DAIL-SQL)", "",
+              "| Group | Stale (at risk) | Oracle (at risk) | Stale − Oracle (at risk) "
+              "| Stale − None (at risk) | Stale − None (controls) |", "|---|---|---|---|---|---|"]
     for name in UNITS:
         h, c = report["harm"][name]["OpenSearch-DAIL"], report["controls"][name]["OpenSearch-DAIL"]
         lines.append(f"| {name} | {ci(h['acc_stale'])} | {ci(h['acc_repaired'])} "
@@ -204,10 +205,10 @@ def markdown(report, checks, title):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root", type=Path, default=Path("../opensearch_qwen"))
-    parser.add_argument("--dail-runs", type=Path, default=Path("../dail_runs"))
+    parser.add_argument("--root", type=Path, default=WORK / "os")
+    parser.add_argument("--dail-runs", type=Path, default=WORK / "dail")
     parser.add_argument("--tag", default="qwen", help="DAIL-SQL records_<tag>.jsonl")
-    parser.add_argument("--logs", type=Path, default=Path("../logs/os_prepare"))
+    parser.add_argument("--logs", type=Path, default=WORK / "os-logs")
     parser.add_argument("--draws", type=int, default=2000)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--exclude", nargs="*", default=[], help="Event ids left out (sensitivity)")
@@ -220,7 +221,7 @@ def main():
     report["excluded"] = sorted(exclude)
     (args.root / f"{args.name}.json").write_text(
         json.dumps(report, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
-    title = "OpenSearch-SQL 泛化结果" + (f"（去掉 {len(exclude)} 个事件）" if exclude else "")
+    title = "OpenSearch-SQL results" + (f" ({len(exclude)} events excluded)" if exclude else "")
     text = markdown(report, checks, title)
     (args.root / f"{args.name}.md").write_text(text, encoding="utf-8")
     print(text)

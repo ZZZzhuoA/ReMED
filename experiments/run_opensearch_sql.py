@@ -420,7 +420,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("--opensearch", type=Path, default=Path("../third_party/OpenSearch-SQL"))
+    common.add_argument("--opensearch", type=Path,
+                        default=Path(__file__).resolve().parents[1] / "third_party/OpenSearch-SQL")
     common.add_argument("--bge", default="BAAI/bge-large-en-v1.5")
     common.add_argument("--env-file", type=Path, default=Path(".env"))
     common.add_argument("--max-tokens", type=int, default=800)

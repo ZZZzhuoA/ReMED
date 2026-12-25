@@ -39,6 +39,8 @@ python evaluate.py score --case work/one
 
 For a frozen holdout case the runner checks the current database digest, history and test IDs, the selected examples and the per-arm request fingerprints. Each fingerprint is the SHA-256 of the canonical JSON map from question ID to request SHA-256. A different model, tokenizer, schema rendering or Joint answer may change the request. The check stops before sending the new-question batch. To investigate a different setup, prepare another directory without `--frozen` and report it as a fresh run.
 
+The `consensus-v1` fingerprints for `remed`, `shared` and `field_notes` come from [holdout_consensus.json](../configs/holdout_consensus.json). The [original manifest](../configs/holdout_request_hashes.json) still supplies the unchanged conditions. Its historical `table_scope` entry belongs to the earlier sharing policy. Regenerate older prompt batches that use any of the three updated conditions or `table_pruned` in a fresh case directory.
+
 The output `scores.json` maps question IDs to arm-specific labels. Compute EX as total correct predictions divided by all eligible pairs across cases. Keep every case separate until checking membership. `infer` caches successful requests by content under the case directory and can resume after interruption. Existing final artifacts are protected against replacement. Use a new output directory for a new model or run. To evaluate externally generated SQL, supply `predictions.json` as a complete mapping from question ID to a dictionary of arm names and SQL strings, then run `score`. Incomplete comparisons are rejected.
 
 ## Memory conditions
@@ -49,12 +51,16 @@ The output `scores.json` maps question IDs to arm-specific labels. Compute EX as
 | `stale` | Original SQL of the selected historical questions |
 | `joint` | Joint repair of conflicting records with execution feedback, up to three rounds and 8,192 output tokens per round |
 | `local` | Only referenced fields, with evidence local to each memory |
-| `shared` | Referenced fields with conditional sharing |
-| `field_notes` | Shared SQL plus mapping comments bounded by the larger of the Shared and ReMED prompt lengths |
-| `remed` | ReMED with full-table reconstruction of the historical interface |
+| `shared` | Consensus sharing on referenced fields only |
+| `field_notes` | The `shared` rewrites plus mapping comments bounded by the larger of the `shared` and `remed` prompt lengths |
+| `remed` | Consensus sharing with full-table reconstruction of the historical interface |
 | `gold` | Migrated references for historical questions only |
 
-For development ablations, `no_witness` and `no_conflict` modify the field-restricted variant. `table_pruned` keeps full-table recovery decisions but prunes unused output fields and joins. Compare each condition with its registered baseline. For DAIL transfer, use the appropriate source metadata file, the matched cases from `configs/transfer.json` and the desired served name via `--model` on `prompts`. Use a new case directory per run and record the selected memory conditions with the model and dataset.
+ReMED groups evidence by historical table, historical field and current access path. A locally confirmed rule takes priority. Otherwise, at least two other distinct SQL statements must independently confirm the same rule, with no disagreement among confirmed rules. A confirmed identity mapping counts as evidence. Unconfirmed observations and borrowed rules do not vote. If support is insufficient or the rules disagree, ReMED leaves the value unchanged.
+
+The field-restricted controls `no_witness` and `no_conflict` respectively remove historical observations and replace unanimity with plurality voting. The latter retains its original CLI name. `table_pruned` keeps full-table recovery decisions but prunes unused output fields and joins.
+
+For DAIL transfer, use the appropriate source metadata file, the matched cases from `configs/transfer.json` and the desired served name via `--model` on `prompts`. Use a new case directory per run and record the selected memory conditions with the model and dataset.
 
 The DAIL adapter supplies placeholder SQL for evaluation questions, builds a schema-only snapshot and keeps each selected question unchanged. It swaps only the example SQL. When a record cannot be reconstructed, its original SQL remains available. The scorer alone reads `references.json`. Gold memory reads `oracle.json`, which includes only historical reference SQL. SQLite scoring uses read-only queries, a 30-second limit and a 100,000-row cap. It preserves duplicates, checks order when required by an outer ORDER BY, and rounds floating-point values to nine decimal places.
 
@@ -78,7 +84,7 @@ python experiments/run_dail_sql.py run --out work/dail --tag qwen --max-tokens 4
 python experiments/summarize_dail.py --runs work/dail --tag qwen
 ```
 
-The four arms are `none`, `stale`, `checked` and `repaired`. Checked filters invalid references before selecting replacements. Repaired is the historical oracle in this diagnostic. The empirical study weights operators equally and uses the pre-budget selected IDs for exposure.
+The four arms are `none`, `stale`, `checked` and `repaired`. Checked filters invalid references before selecting replacements. Both Markdown reports label `repaired` as Oracle because it supplies current reference SQL for historical questions. The JSON reports retain the original condition and operator IDs. Both formats use the paper's categories of Structure, Representation, Scope and Source, and Neutral, with the OpenSearch-SQL comparison restricted to the two silent-change categories. The empirical study weights operators equally and uses the pre-budget selected IDs for exposure.
 
 OpenSearch-SQL uses the same selections on the 95 retained silent-change events. Its preparation stage itself calls the model for summarization and example parsing. After completing the [prerequisites](#prerequisites), use separate directories for harm and controls. The following example processes one retained silent event. Repeat for each retained event with legacy ID D1–D5, R1, A1 or S5. Preserve the preparation logs under `work/os-logs/` if collecting parse failures.
 

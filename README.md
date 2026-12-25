@@ -4,6 +4,8 @@
 
 ReMED maintains historical SQL as databases change. It uses observations of the same entities across versions to recover column bindings, value conversions and record scope. A new query can reuse the historical computation while reading current rows.
 
+By default, ReMED reconstructs the full historical table interface. Each query first uses its own confirmed conversions. For an unresolved field, it borrows a rule only when at least two other distinct SQL statements confirm it for the same dependency and all confirmed rules agree. Borrowed rules never contribute evidence to another query.
+
 This repository provides the [benchmark builders](docs/benchmark.md), memory maintenance code and [evaluation pipeline](docs/evaluation.md). Run the example below with Python 3.11 or later, or follow the evaluation guide to generate and score predictions on BIRD and Spider.
 
 ## Run the algorithm on a small example
@@ -25,7 +27,7 @@ python -m remed write inputs/old.sqlite inputs/history.json --out work/bank.json
 python -m remed update work/bank.json inputs/current.sqlite --out work/maintained.json
 ```
 
-The bank contains the write-time schema, SQL fragments and up to 16 witnesses per source occurrence. The update produces successful rewrites and an audit of decisions and failures. It requires no evaluation questions, migration plans or reference answers. Treat the bank and generated work files as sensitive because they can contain database values.
+The bank stores the write-time schema, the SQL text between table references, and a slot for each reference with its fields, predicate guards and up to 16 witnesses. The update also accepts older banks with extra parsing metadata. It produces successful rewrites and an audit of decisions and failures using only the bank and the current snapshot. Treat the bank and generated work files as sensitive because they can contain database values.
 
 ## Rebuild and evaluate
 
@@ -48,4 +50,4 @@ For each prepared case, `evaluate.py score` runs the predictions and reference S
 
 The single-step diagnostics use `none`, `stale`, `checked` and `repaired`. In these scripts `repaired` means historical examples updated with current reference SQL (Gold). For ReMED and its ablations, use [the method evaluation commands](docs/evaluation.md#main-experiment) and the condition names in that protocol.
 
-BIRD, Spider, model weights, upstream systems, original prompts and private row observations are excluded. Obtain each external dependency under its own terms. No credentials or hosted endpoint are supplied. Use `inputs/`, `work/` and `outputs/` for local files. The [configuration checksums](SHA256SUMS) cover the frozen inputs in [configs/](configs/).
+BIRD, Spider, model weights, upstream systems, original prompts and private row observations are excluded. Obtain each external dependency under its own terms. No credentials or hosted endpoint are supplied. Use `inputs/`, `work/` and `outputs/` for local files. Frozen experiment configurations are in [configs/](configs/).

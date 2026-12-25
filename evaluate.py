@@ -24,6 +24,8 @@ SEP = "\n\n"
 DEFAULT_MODEL = "Qwen3.8-27B"
 DEFAULT_ARMS = ["none", "stale", "local", "shared", "remed", "gold"]
 ARMS = DEFAULT_ARMS + ["joint", "no_witness", "no_conflict", "table_pruned", "field_notes"]
+SHARING_POLICY = "consensus-v1"
+FROZEN_CONSENSUS_ARMS = {"remed", "shared", "field_notes"}
 
 
 def digest(value):
@@ -37,6 +39,24 @@ def payload(text, model):
     if not model.lower().startswith("mistral"):
         result["chat_template_kwargs"] = {"enable_thinking": False}
     return result
+
+
+def frozen_hashes(cid):
+    original = read(ROOT / "configs/holdout_request_hashes.json")[cid]
+    manifest = read(ROOT / "configs/holdout_consensus.json")
+    current = manifest["cases"][cid]
+    if manifest.get("policy") != SHARING_POLICY or set(current) != FROZEN_CONSENSUS_ARMS:
+        raise ValueError(f"Invalid {SHARING_POLICY} request fingerprints for {cid}")
+    return {**original, **current}
+
+
+def read_batch(folder):
+    batch = read(folder / "prompts.json")
+    if batch.get("sharing_policy") != SHARING_POLICY:
+        affected = FROZEN_CONSENSUS_ARMS | {"table_pruned"}
+        if any(affected.intersection(job) for job in batch["jobs"].values()):
+            raise ValueError(f"Rebuild prompts in a fresh case directory for {SHARING_POLICY}")
+    return batch
 
 
 def empty_schema(path, target):
@@ -135,11 +155,16 @@ def prompts(args, case):
         tokenizer = Tokenizer.from_file(str(args.tokenizer))
         def nt(text):
             return len(tokenizer.encode(text, add_special_tokens=False).ids)
-        variants.update(("shared", "remed"))
+        # field_notes already computes the shared rewrites before generating its notes.
+        variants.discard("shared")
+        variants.add("remed")
     for name in sorted(variants):
-        pools[name], info = maintain(bank, profile, ddl, variant=name, version=case["cid"])
+        pool, info = maintain(bank, profile, ddl, variant=name)
         if name == "field_notes":
+            pools["shared"] = pool
             hints = info["notes"]
+        else:
+            pools[name] = pool
     if "joint" in args.arms:
         pools["joint"] = read(folder / "joint.json")
     if "gold" in args.arms:
@@ -151,25 +176,25 @@ def prompts(args, case):
         rendered = render(item, sqls, pools, hints, nt)
         jobs[str(item["question_id"])] = {a: rendered[a] for a in args.arms}
     if case["frozen"]:
-        expected = read(ROOT / "configs/holdout_request_hashes.json")[case["cid"]]
+        expected = frozen_hashes(case["cid"])
         for arm in args.arms:
-            key = "table_scope" if arm == "remed" else arm
             got = digest({q: digest(payload(t[arm], args.model)) for q, t in jobs.items()})
-            if got != expected.get(key):
+            if got != expected.get(arm):
                 raise ValueError(f"Frozen {arm} requests differ. Inspect the model, DDL and examples.")
-    write(folder / "prompts.json", dict(cid=case["cid"], model=args.model, jobs=jobs))
+    write(folder / "prompts.json", dict(cid=case["cid"], model=args.model,
+                                       sharing_policy=SHARING_POLICY, jobs=jobs))
     print(f"Prepared {len(jobs)} questions for {len(args.arms)} arms")
 
 
-def client(args, model):
-    def request(messages, log=None):
+def client(args, model, *, joint=False):
+    max_tokens = 8192 if joint else 4096
+
+    def request(messages):
         args.temperature = 0.0
         args.model = model
         args.disable_thinking = not model.lower().startswith("mistral")
-        text, usage, finish = request_completion(args, os.getenv("LLM_API_KEY", ""),
-                                                messages, 8192 if log is not None else 4096)
-        if log is not None:
-            log.append({"usage": usage, "finish": finish})
+        text, _, _ = request_completion(args, os.getenv("LLM_API_KEY", ""), messages, max_tokens)
+        if joint:
             return re.sub(r"<think>[\s\S]*?</think>", "", text, flags=re.I).strip()
         return text
     return request
@@ -187,7 +212,7 @@ def joint(args):
     if conflicts:
         with closing(connect(folder / "current.sqlite")) as db:
             schema = describe(db, [m["sql"] for m in conflicts])
-            result = repair_joint(client(args, args.model), db, schema, conflicts, 3, "chain")
+            result = repair_joint(client(args, args.model, joint=True), db, schema, conflicts, 3)
             fixes = {str(m["question_id"]): f["sql"]
                      for m, f in zip(conflicts, result["memories"], strict=True) if f["sql"]}
     write(folder / "joint.json", fixes)
@@ -195,7 +220,7 @@ def joint(args):
 
 def infer(args, case):
     folder = args.case
-    batch = read(folder / "prompts.json")
+    batch = read_batch(folder)
     if batch["cid"] != case["cid"] or set(batch["jobs"]) != set(read(folder / "questions.json")):
         raise ValueError("Wrong prompt batch")
     ask, predictions = client(args, batch["model"]), {}
@@ -223,7 +248,7 @@ def score(folder):
     if not arms or any(set(p) != arms for p in predictions.values()):
         raise ValueError("Incomplete comparison")
     if (folder / "prompts.json").exists():
-        jobs = read(folder / "prompts.json")["jobs"]
+        jobs = read_batch(folder)["jobs"]
         if set(jobs) != set(refs) or any(set(v) != arms for v in jobs.values()):
             raise ValueError("Prediction arms differ from the prompt batch")
     labels = {}

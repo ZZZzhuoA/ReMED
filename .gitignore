@@ -19,7 +19,6 @@ data/
 inputs/
 work/
 outputs/
-/results/
 runs/
 models/
 third_party/

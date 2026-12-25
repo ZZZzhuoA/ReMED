@@ -33,7 +33,7 @@ def demo(root):
         maintained = now.execute(pool["avg"]).fetchone()[0]
     assert (recorded, stale, maintained) == (11, 1300, 13)
     trace = next(t for t in audit["trace"]["avg"]["trace"] if t.get("field") == "cost")
-    assert trace["reason"] == "shared" and len(trace["donors"]) == 2
+    assert trace["reason"] == "agreed" and len(trace["donors"]) == 2
     print("Historical average in dollars:", recorded)
     print("Stale result in cents:", stale)
     print("Maintained average in dollars, including the new return:", maintained)

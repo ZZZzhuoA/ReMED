@@ -20,23 +20,16 @@ def snapshots(spec, source, k, folder):
     return v0, current
 
 
-def definitions(db):
-    return {name.casefold(): " ".join((sql or "").split()) for name, sql in db.execute(
-        "SELECT name, sql FROM sqlite_schema WHERE type IN ('table', 'view')")}
-
-
-def chain_memories(state, k, pre, post, logical=None, *, split="warmup"):
-    """Questions on the requested side alive at step k, as memories written on v0 and replayed on v_k.
-    With data growth (logical is L_k), the migrated gold must still match the v0 SQL on L_k,
-    and the v0 SQL must be stable on L0 and L_k; other questions are counted in `excluded`."""
-    memories, excluded = [], Counter()
-    old, new = definitions(pre), definitions(post)
+def chain_memories(state, k, pre, post, logical, *, split, joint_inputs=False):
+    """Validate a split at step k. Only Joint uses the original SQL on the new snapshot."""
+    memories, excluded, conflicts = [], Counter(), []
     for s in state.values():
         x, steps = s["record"], s["steps"]
         if x["split"] != split or len(steps) < k or steps[k - 1]["status"] == "excluded":
             continue
         sql, gold_sql = x["before_sql"], steps[k - 1]["sql"]
-        recorded, reads, error = run(pre, sql)
+        # Both reference executions determine membership, even without Joint.
+        recorded, _, error = run(pre, sql)
         gold, _, gold_error = run(post, gold_sql)
         if error or gold_error:
             excluded["gold fails"] += 1
@@ -49,14 +42,10 @@ def chain_memories(state, k, pre, post, logical=None, *, split="warmup"):
             if instability(pre, sql) or instability(logical, sql):
                 excluded["unstable under growth"] += 1
                 continue
-        now, _, now_error = run(post, sql)
-        read = sorted({table for table, _ in reads if table in old})
-        memories.append({
-            "question_id": x["question_id"], "question": x["question"],
-            "sql": sql, "gold_sql": gold_sql, "gold": gold, "outcome": steps[k - 1]["memory"],
-            "stale": bool(now_error) or not equivalent(gold, now, gold_sql),
-            "touched": any(r["status"] == "touched" for r in steps[:k]),
-            "schema_changed": any(old[t] != new.get(t) for t in read),
-            "recorded": recorded, "now": now, "now_error": now_error,
-            "conflict": bool(now_error) or not equivalent(recorded, now, sql)})
-    return memories, excluded
+        item = {"question_id": x["question_id"], "question": x["question"], "sql": sql}
+        memories.append({**item, "gold_sql": gold_sql})
+        if joint_inputs and split == "warmup":
+            now, _, now_error = run(post, sql)
+            if now_error or not equivalent(recorded, now, sql):
+                conflicts.append({**item, "recorded": recorded, "now": now, "now_error": now_error})
+    return memories, excluded, conflicts
