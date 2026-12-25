@@ -2,17 +2,17 @@
 
 ## Prerequisites
 
-The [offline workflow](../README.md) is independent of external model packages. For fresh inference, obtain the following upstream checkouts separately. Run commands from this repository's root. The examples use a POSIX shell.
+The [local example and tests](../README.md#run-the-algorithm-on-a-small-example) run without external model packages. To generate predictions, obtain the following upstream checkouts separately. Run commands from this repository's root. The examples use a POSIX shell.
 
 | System | Revision used | Local directory |
 |---|---|---|
 | [DAIL-SQL](https://github.com/BeachWang/DAIL-SQL) | `2061f68` | `third_party/DAIL-SQL` |
 | [OpenSearch-SQL](https://github.com/OpenSearch-AI/OpenSearch-SQL) | `eaed67e` | `third_party/OpenSearch-SQL` |
 
-The DAIL directory must contain `prompt/` and `utils/`. Use an isolated Python 3.12 environment for the upstream systems. `requirements-dail.txt` records the research environment's package pins. Check compatibility with your existing PyTorch build before installing them. The retriever needs `sentence-transformers/all-mpnet-base-v2` and the NLTK stopwords and WordNet corpora. OpenSearch-SQL also needs its upstream dependencies, `BAAI/bge-large-en-v1.5`, and a filesystem with symbolic link support.
+The DAIL directory must contain `prompt/` and `utils/`. Use an isolated Python 3.12 environment. The combined [requirements.txt](../requirements.txt) includes ReMED, the DAIL-SQL package pins and the additional packages used by the OpenSearch-SQL adapter. Check compatibility with your existing PyTorch build before installation. The retriever needs `sentence-transformers/all-mpnet-base-v2` and the NLTK stopwords and WordNet corpora. OpenSearch-SQL also needs its upstream dependencies, `BAAI/bge-large-en-v1.5`, and a filesystem with symbolic link support.
 
 ```bash
-python -m pip install -r requirements-dail.txt
+python -m pip install -r requirements.txt
 python -m nltk.downloader stopwords wordnet
 ```
 
@@ -51,10 +51,10 @@ The output `scores.json` maps question IDs to arm-specific labels. Compute EX as
 | `local` | Only referenced fields, with evidence local to each memory |
 | `shared` | Referenced fields with conditional sharing |
 | `field_notes` | Shared SQL plus mapping comments bounded by the larger of the Shared and ReMED prompt lengths |
-| `remed` | Full historical interface, called `table_scope` in archived tables |
+| `remed` | ReMED with full-table reconstruction of the historical interface |
 | `gold` | Migrated references for historical questions only |
 
-For development ablations, `no_witness` and `no_conflict` modify the field-restricted variant. `table_pruned` keeps full-table recovery decisions but prunes unused output fields and joins. Compare each condition with its registered baseline. For DAIL transfer, use the appropriate source metadata file, the matched cases from `configs/transfer.json` and the desired served name via `--model` on `prompts`. Use a new case directory per run. The archived comparison concerns `shared`. The original multi-system orchestration and service management scripts are excluded.
+For development ablations, `no_witness` and `no_conflict` modify the field-restricted variant. `table_pruned` keeps full-table recovery decisions but prunes unused output fields and joins. Compare each condition with its registered baseline. For DAIL transfer, use the appropriate source metadata file, the matched cases from `configs/transfer.json` and the desired served name via `--model` on `prompts`. Use a new case directory per run and record the selected memory conditions with the model and dataset.
 
 The DAIL adapter supplies placeholder SQL for evaluation questions, builds a schema-only snapshot and keeps each selected question unchanged. It swaps only the example SQL. When a record cannot be reconstructed, its original SQL remains available. The scorer alone reads `references.json`. Gold memory reads `oracle.json`, which includes only historical reference SQL. SQLite scoring uses read-only queries, a 30-second limit and a 100,000-row cap. It preserves duplicates, checks order when required by an outer ORDER BY, and rounds floating-point values to nine decimal places.
 
@@ -80,7 +80,7 @@ python experiments/summarize_dail.py --runs work/dail --tag qwen
 
 The four arms are `none`, `stale`, `checked` and `repaired`. Checked filters invalid references before selecting replacements. Repaired is the historical oracle in this diagnostic. The empirical study weights operators equally and uses the pre-budget selected IDs for exposure.
 
-OpenSearch-SQL uses the same selections on the 95 retained silent-change events. Its preparation stage itself calls the model for summarization and example parsing. After installing upstream requirements and the additions in `requirements-opensearch.txt`, use separate directories for harm and controls. The following example processes one retained silent event. Repeat for each retained event with legacy ID D1–D5, R1, A1 or S5. Preserve the preparation logs under `work/os-logs/` if collecting parse failures.
+OpenSearch-SQL uses the same selections on the 95 retained silent-change events. Its preparation stage itself calls the model for summarization and example parsing. After completing the [prerequisites](#prerequisites), use separate directories for harm and controls. The following example processes one retained silent event. Repeat for each retained event with legacy ID D1–D5, R1, A1 or S5. Preserve the preparation logs under `work/os-logs/` if collecting parse failures.
 
 ```bash
 id=student_club__D1__budget__category

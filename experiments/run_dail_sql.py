@@ -18,9 +18,6 @@ import re
 import shutil
 import sys
 
-import sqlglot
-from sqlglot import exp
-
 from build_events import STALE
 from sql_utils import equivalent
 from migrations.db import columns, connect, run, tables
@@ -28,12 +25,6 @@ from rebuild_event import rebuild
 from stale_refs import stale_reference
 
 ARMS = ("none", "stale", "checked", "repaired")
-# Abstraction ablation (optional): the stale
-# examples, rendered by sqlglot as is, without literal values, and without names too.
-MASK_ARMS = ("reformat", "mask_values", "mask_all")
-# Black-box repairs (2026-11-28 16:55): the stale examples with the SQL that
-# a maintenance method produced, with stale SQL as the fallback.
-REWRITE_ARMS = ("single", "joint", "views")
 # run_for_bird.sh, first pass.
 SETTINGS = {"prompt_repr": "SQL", "example_type": "QA", "selector_type": "EUCDISQUESTIONMASK",
             "k_shot": 7, "max_seq_len": 4096, "max_ans_len": 200, "scope_factor": 100,
@@ -158,41 +149,7 @@ def link_schema(root):
     processor.save()
 
 
-def masked(sql, level, known):
-    """An example SQL rendered by sqlglot; level 1 hides values, level 2 also names.
-    known holds the database's column names: SQLite reads any other double-quoted
-    name as a string."""
-    tree = sqlglot.parse_one(sql, read="sqlite")
-    if level >= 1:
-        for node in list(tree.find_all(exp.Column)):
-            if not node.table and node.this.quoted and node.name.casefold() not in known:
-                node.replace(exp.Literal.string(node.name))
-    names = {"table": {}, "column": {}}
-
-    def placeholder(kind, name):
-        return names[kind].setdefault(name.casefold(), f"{kind}_{len(names[kind]) + 1}")
-
-    def compared(node):
-        return isinstance(node.parent, (exp.Predicate, exp.In, exp.Between)) or (
-            isinstance(node.parent, exp.Neg) and isinstance(node.parent.parent, exp.Predicate))
-
-    if level >= 1:
-        for node in list(tree.find_all(exp.Literal)):
-            if compared(node):
-                node.replace(exp.Literal.string("[VALUE]") if node.is_string else exp.var("[NUM]"))
-    if level >= 2:
-        tables = {t.name.casefold() for t in tree.find_all(exp.Table)}
-        for node in tree.find_all(exp.Table):
-            node.set("this", exp.to_identifier(placeholder("table", node.name)))
-        for node in tree.find_all(exp.Column):
-            if node.name != "*":
-                node.set("this", exp.to_identifier(placeholder("column", node.name)))
-            if node.table and node.table.casefold() in tables:
-                node.set("table", exp.to_identifier(placeholder("table", node.table)))
-    return tree.sql(dialect="sqlite")
-
-
-def build_prompts(work, records, known=None, rewrites=None, *, rankings=None):
+def build_prompts(work, records, *, rankings=None):
     from prompt.prompt_builder import prompt_factory
     import utils.data_builder as builder
 
@@ -230,17 +187,6 @@ def build_prompts(work, records, known=None, rewrites=None, *, rankings=None):
             examples = [dict(e, query=by_id[e["question_id"]][field]) for e in picks]
             fewshot.get_examples = lambda *_, examples=examples, **__: examples
             prompts[arm] = fewshot.format(target, **limits)["prompt"]
-        for level, arm in enumerate(MASK_ARMS if known is not None else ()):
-            examples = [dict(e, query=masked(by_id[e["question_id"]]["before_sql"], level, known))
-                        for e in chosen["stale"]]
-            fewshot.get_examples = lambda *_, examples=examples, **__: examples
-            prompts[arm] = fewshot.format(target, **limits)["prompt"]
-        for arm, sqls in (rewrites or {}).items():
-            examples = [dict(e, query=sqls.get(str(e["question_id"]),
-                                               by_id[e["question_id"]]["before_sql"]))
-                        for e in chosen["stale"]]
-            fewshot.get_examples = lambda *_, examples=examples, **__: examples
-            prompts[arm] = fewshot.format(target, **limits)["prompt"]
         fewshot.get_examples = rank
         r = by_id[target["question_id"]]
         shown = [e["question_id"] for e in chosen["stale"]]
@@ -270,15 +216,7 @@ def prepare(args):
         root.mkdir(parents=True, exist_ok=True)
         stage(spec, records, after, root, args.evidence, originals[spec["db_id"]])
         link_schema(root)
-        known = None
-        if args.mask_arms:
-            with closing(connect(after)) as db:
-                known = {c["name"].casefold() for t in tables(db) for c in columns(db, t)}
-        rewrites = None
-        if args.rewrites:
-            rewrites = json.loads((args.rewrites / event_id / "rewrites.json")
-                                  .read_text(encoding="utf-8"))
-        questions = build_prompts(work, records, known, rewrites)
+        questions = build_prompts(work, records)
         info = {"event_id": event_id, "system": "DAIL-SQL", "settings": SETTINGS, "spec": spec,
                 "evidence": args.evidence, "after": str(after.resolve()), "questions": questions}
         (dest / "prompts.json").write_text(json.dumps(info, indent=1, ensure_ascii=False) + "\n",
@@ -442,7 +380,7 @@ def summarize(folders, tag):
               "harm": lambda r: r["status"] == "touched" and r["exposed"] and r["outcome"] in STALE}
     for group, keep in groups.items():
         subset = [r for r in rows if keep(r)]
-        for arm in ARMS + MASK_ARMS + REWRITE_ARMS:
+        for arm in ARMS:
             hits = [r for r in subset if r["arm"] == arm]
             if hits:
                 counts = Counter(r["label"] for r in hits)
@@ -463,13 +401,10 @@ def main():
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--dail", type=Path, default=Path("../third_party/DAIL-SQL"))
     p.add_argument("--evidence", action="store_true", help="Append BIRD evidence as DAIL-SQL does")
-    p.add_argument("--mask-arms", action="store_true", help="Also build the MASK_ARMS prompts")
-    p.add_argument("--rewrites", type=Path,
-                   help="view_memory_pilot.py export output; adds the REWRITE_ARMS prompts")
     p.add_argument("event_ids", nargs="+")
     r = sub.add_parser("run", help="Query the model and grade on the post-change snapshot")
     r.add_argument("--out", type=Path, required=True)
-    r.add_argument("--arms", nargs="+", choices=ARMS + MASK_ARMS + REWRITE_ARMS,
+    r.add_argument("--arms", nargs="+", choices=ARMS,
                    default=list(ARMS))
     r.add_argument("--scope", choices=("all", "touched", "exposed", "harm"), default="all")
     r.add_argument("--limit", type=int)

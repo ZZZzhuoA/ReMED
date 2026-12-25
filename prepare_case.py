@@ -14,7 +14,7 @@ from remed import capture, maintain, schema_sql, write_history
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "experiments"))
 from build_chains import growth_snapshots, usable_chain
-from chain_repair_pilot import chain_memories, snapshots
+from chain_snapshots import chain_memories, snapshots
 from migrations.db import connect
 from rebuild_event import rebuild, source_path
 from sql_utils import split_group

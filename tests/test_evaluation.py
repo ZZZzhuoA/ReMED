@@ -13,7 +13,7 @@ import evaluate
 from demo import demo
 from prepare_case import read, sha, write
 from remed import capture, maintain, schema_sql, write_history
-from change_memory_pilot import repair_joint
+from joint_repair import repair_joint
 
 
 class EvaluationTests(unittest.TestCase):

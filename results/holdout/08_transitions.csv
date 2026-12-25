@@ -1,7 +1,0 @@
-﻿baseline,baseline_label,B_correct,B_silent_error,B_execution_error
-D3_stale,correct,12392,418,129
-D3_stale,silent_error,2275,10216,234
-D3_stale,execution_error,619,470,506
-D3_gold,correct,14202,861,233
-D3_gold,silent_error,940,10067,273
-D3_gold,execution_error,144,176,363

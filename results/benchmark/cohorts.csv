@@ -1,8 +1,0 @@
-﻿setting,stage,databases,events_or_chains,independent,stacked,distinct_historical_questions,distinct_new_questions,historical_pairs,new_pairs
-single_step_frozen,reference_validated_fixed,11,228,,,487,1043,9947,21347
-development_step3,reference_validated_fixed,17,102,55,47,664,1365,4326,8791
-development_step3,evaluated_growth,17,102,55,47,,1363,4320,8764
-development_step5,reference_validated_fixed,10,40,16,24,471,952,1821,3642
-development_step5,evaluated_growth,10,40,16,24,,951,1821,3630
-holdout_step3,evaluated_growth,44,264,140,124,2009,4010,13398,27259
-development_steps1to5,paired_fixed_and_growth,10,40,16,24,,950,,3623

@@ -176,7 +176,7 @@ def client(args, model):
 
 
 def joint(args):
-    from change_memory_pilot import describe, repair_joint
+    from joint_repair import describe, repair_joint
     def decode(x):
         return base64.b64decode(x["_blob"]) if set(x) == {"_blob"} else x
     folder = args.case

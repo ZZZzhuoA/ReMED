@@ -19,9 +19,9 @@ data/
 inputs/
 work/
 outputs/
+/results/
 runs/
 models/
 third_party/
-results/*_figures/
 .DS_Store
 Thumbs.db

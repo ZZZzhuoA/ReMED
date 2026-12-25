@@ -4,37 +4,14 @@
 
 ReMED maintains historical SQL as databases change. It uses observations of the same entities across versions to recover column bindings, value conversions and record scope. A new query can reuse the historical computation while reading current rows.
 
-## Reproduce the main result
-
-Run from the repository root with Python 3.11 or later. This step uses only the standard library. It reads archived correctness labels, checks the frozen membership and recomputes the tables without a model, a database download or a network connection.
-
-```bash
-python reproduce.py --out outputs/tables
-```
-
-The main comparison uses Qwen3.8-27B and DAIL-SQL after three changes with data arrivals. The denominator is **27,259 new question–sequence pairs** from 44 held-out BIRD databases. Each pair contributes once.
-
-| Memory | Correct | Execution failures | Silent errors | EX (%) |
-|---|---:|---:|---:|---:|
-| None | 11,436 | 635 | 15,188 | 41.95 |
-| Stale | 12,939 | 1,595 | 12,725 | 47.47 |
-| Joint | 14,321 | 740 | 12,198 | 52.54 |
-| Local | 14,791 | 924 | 11,544 | 54.26 |
-| Shared | 14,841 | 928 | 11,490 | 54.44 |
-| Fields + notes | 15,127 | 818 | 11,314 | 55.49 |
-| **ReMED** | **15,286** | **869** | **11,104** | **56.08** |
-| Gold memory | 15,296 | 683 | 11,280 | 56.11 |
-
-ReMED corrects 2,894 predictions and introduces 547 errors relative to Stale. The net gain is 8.61 percentage points. EX increases on 41 databases, stays the same on one and decreases on two.
-
-The script also recomputes seven development variants on 8,764 pairs and 14 transfer comparisons on the registered subsets. It checks archived counts for the single-step diagnostics and depth study. These checks do not run SQL generation. See [the evidence guide](docs/evidence.md) for the extent of each reproduction path.
+This repository provides the [benchmark builders](docs/benchmark.md), memory maintenance code and [evaluation pipeline](docs/evaluation.md). Run the example below with Python 3.11 or later, or follow the evaluation guide to generate and score predictions on BIRD and Spider.
 
 ## Run the algorithm on a small example
 
-Use a clean Python environment. The benchmark, ReMED and tests need only SQLGlot in addition to Python and SQLite. The current study uses SQLite databases with the default SQLite extensions bundled with Python.
+The benchmark, ReMED and tests need only SQLGlot in addition to Python and SQLite. For this example, install the core dependency in a clean environment.
 
 ```bash
-python -m pip install -r requirements.txt
+python -m pip install sqlglot==30.33.0
 python demo.py
 python -m unittest discover -s tests -v
 ```
@@ -52,14 +29,23 @@ The bank contains the write-time schema, SQL fragments and up to 16 witnesses pe
 
 ## Rebuild and evaluate
 
+For fresh model runs, use Python 3.12 and install the combined dependencies for ReMED, DAIL-SQL and the OpenSearch-SQL adapter. See [evaluation prerequisites](docs/evaluation.md#prerequisites) for the upstream repositories, model weights and retriever resources.
+
+```bash
+python -m pip install -r requirements.txt
+```
+
 | Task | Entry point | Instructions |
 |---|---|---|
 | Generate single changes, chains and row arrivals | `benchmark.py`, `experiments/` | [Benchmark construction](docs/benchmark.md) |
+| Materialize the requested chain prefix and check membership | `experiments/chain_snapshots.py` via `prepare_case.py` | [Prepare a case](docs/benchmark.md#bird-train-sequences) |
 | Reconstruct memory from a prepared case | `prepare_case.py`, `remed/` | [Method and evaluation](docs/evaluation.md) |
+| Run the joint repair baseline | `experiments/joint_repair.py` via `evaluate.py joint` | [Memory conditions](docs/evaluation.md#memory-conditions) |
 | Generate and score new SQL with DAIL-SQL | `evaluate.py` | [Model runs](docs/evaluation.md) |
 | Repeat the single-change diagnostics | `experiments/run_dail_sql.py`, `experiments/run_opensearch_sql.py` | [Diagnostic runs](docs/evaluation.md#single-step-diagnostics) |
-| Recompute tables and redraw quantitative figures | `reproduce.py`, `results/render_*.py` | [Evidence and figures](docs/evidence.md) |
 
-BIRD, Spider, model weights, upstream systems, original prompts and private row observations are excluded. Obtain each external dependency under its own terms. No credentials or hosted endpoint are supplied. Use `inputs/`, `work/` and `outputs/` for local files. The aggregate summaries, membership files and outcome labels in `configs/` and `results/` are protected by [SHA256SUMS](SHA256SUMS).
+For each prepared case, `evaluate.py score` runs the predictions and reference SQL on the current database. It writes one label per question and condition to `scores.json`. Compute execution accuracy (EX) for each condition by dividing the number of correct predictions by the number of eligible question–case pairs.
 
-The full-table result applies to the Qwen–DAIL three-step holdout. The transfer table evaluates field-restricted sharing. The five-step depth analysis covers a matched development cohort. These populations have different denominators.
+The single-step diagnostics use `none`, `stale`, `checked` and `repaired`. In these scripts `repaired` means historical examples updated with current reference SQL (Gold). For ReMED and its ablations, use [the method evaluation commands](docs/evaluation.md#main-experiment) and the condition names in that protocol.
+
+BIRD, Spider, model weights, upstream systems, original prompts and private row observations are excluded. Obtain each external dependency under its own terms. No credentials or hosted endpoint are supplied. Use `inputs/`, `work/` and `outputs/` for local files. The [configuration checksums](SHA256SUMS) cover the frozen inputs in [configs/](configs/).
