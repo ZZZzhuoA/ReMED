@@ -141,6 +141,8 @@ def render(item, sqls, pools, hints=None, nt=None):
 
 def prompts(args, case):
     folder = args.case
+    if "replay" in case and set(args.arms) != {"none", "stale"}:
+        raise ValueError("Use --arms none stale on the initial snapshot")
     items = native_examples(folder, case, args.tables, args.dail)
     ddl = items[0]["prompts"]["none"].split(START)[0]
     bank, profile = read(folder / "bank.json"), capture(folder / "current.sqlite")
@@ -240,7 +242,16 @@ def infer(args, case):
     write(folder / "predictions.json", predictions)
 
 
-def score(folder):
+def grade_predictions(snapshot, refs, predictions):
+    labels = {}
+    with closing(connect(snapshot)) as db:
+        for q, ref in refs.items():
+            truth = reference_answers(db, ref)
+            labels[q] = {k: grade(db, ref, sql, truth)["label"] for k, sql in predictions[q].items()}
+    return labels
+
+
+def score(folder, replay=None):
     refs, predictions = read(folder / "references.json"), read(folder / "predictions.json")
     if set(refs) != set(predictions) or not refs:
         raise ValueError("Missing or extra evaluation questions")
@@ -251,11 +262,14 @@ def score(folder):
         jobs = read_batch(folder)["jobs"]
         if set(jobs) != set(refs) or any(set(v) != arms for v in jobs.values()):
             raise ValueError("Prediction arms differ from the prompt batch")
-    labels = {}
-    with closing(connect(folder / "current.sqlite")) as db:
-        for q, ref in refs.items():
-            truth = reference_answers(db, ref)
-            labels[q] = {k: grade(db, ref, sql, truth)["label"] for k, sql in predictions[q].items()}
+    labels = grade_predictions(folder / "current.sqlite", refs, predictions)
+    if replay is not None:
+        if arms != {"none", "stale"} or sha(folder / "growth.sqlite") != replay:
+            raise ValueError("Invalid snapshot controls or growth database")
+        grown = grade_predictions(folder / "growth.sqlite", refs, predictions)
+        labels = {q: {"L0_none": labels[q]["none"], "L0_valid": labels[q]["stale"],
+                      "L3_none": grown[q]["none"], "L3_valid": grown[q]["stale"]} for q in refs}
+        arms = set(next(iter(labels.values())))
     write(folder / "scores.json", labels)
     for arm in sorted(arms):
         c = Counter(row[arm] for row in labels.values())
@@ -283,7 +297,7 @@ def main():
     if sha(args.case / "current.sqlite") != case["snapshot"]:
         raise ValueError("Current database changed")
     if args.action == "score":
-        score(args.case)
+        score(args.case, case.get("replay"))
     elif args.action == "joint":
         joint(args)
     elif args.action == "prompts":

@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from demo import demo
+from evaluate import score
 from prepare_case import ROOT, prepare, read, sha
 from migrations.db import run
 from migrations.operators import OPERATORS
@@ -81,7 +82,11 @@ class BenchmarkTests(unittest.TestCase):
             event = next((single / "events").iterdir())
             cli("rebuild_event.py", "--bird", bird, "--events", single, "--verify")
             dest = root / "example"
-            prepare(event, bird, dest)
+            prepare(event, bird, dest, joint_inputs=True)
+            history = read(dest / "history.json")
+            for record in read(dest / "conflicts.json"):
+                self.assertIn(record["question_id"], history)
+                self.assertNotIn("gold_sql", record)
             self.assertTrue(read(dest / "rewrites.json")["remed"])
             self.assertTrue(set(read(dest / "history.json")).isdisjoint(read(dest / "questions.json")))
             questions = read(bird / "train.json")
@@ -94,7 +99,22 @@ class BenchmarkTests(unittest.TestCase):
             chain = chains / "chains" / "store__independent__0"
             self.assertEqual(len(read(chain / "spec.json")["steps"]), 3)
             self.assertNotIn(999, {r["question_id"] for r in read(chain / "questions.json")})
-            prepare(chain, bird, root / "step3", step=3, joint_inputs=True)
+            prepare(chain, bird, root / "step3", step=3, joint_inputs=True, snapshot_controls=True)
+            initial_case = root / "step3" / "initial"
+            meta = read(initial_case / "case.json")
+            self.assertEqual(meta["replay"], sha(initial_case / "growth.sqlite"))
+            self.assertEqual(read(initial_case / "questions.json"), read(root / "step3" / "questions.json"))
+            refs = read(initial_case / "references.json")
+            predictions = {q: {"none": ref["gold"], "stale": ref["gold"]} for q, ref in refs.items()}
+            (initial_case / "predictions.json").write_text(json.dumps(predictions), encoding="utf8")
+            with self.assertRaisesRegex(ValueError, "growth database"):
+                score(initial_case, "incorrect")
+            score(initial_case, meta["replay"])
+            labels = read(initial_case / "scores.json")
+            self.assertEqual(set(labels), set(refs))
+            for row in labels.values():
+                self.assertEqual(set(row), {"L0_none", "L0_valid", "L3_none", "L3_valid"})
+                self.assertEqual(set(row.values()), {"correct"})
             for row in read(root / "step3" / "conflicts.json"):
                 self.assertTrue({"gold", "gold_sql", "outcome"}.isdisjoint(row))
             with self.assertRaises(ValueError):

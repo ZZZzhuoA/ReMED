@@ -1,5 +1,7 @@
 # Evaluation protocol
 
+See the [hardware, storage and runtime guide](resources.md) before deploying a model. Keep predictions and scores in the local case directory under `work/`.
+
 ## Prerequisites
 
 The [local example and tests](../README.md#run-the-algorithm-on-a-small-example) run without external model packages. To generate predictions, obtain the following upstream checkouts separately. Run commands from this repository's root. The examples use a POSIX shell.

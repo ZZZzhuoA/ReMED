@@ -8,6 +8,8 @@ By default, ReMED reconstructs the full historical table interface. Each query f
 
 This repository provides the [benchmark builders](docs/benchmark.md), memory maintenance code and [evaluation pipeline](docs/evaluation.md). Run the example below with Python 3.11 or later, or follow the evaluation guide to generate and score predictions on BIRD and Spider.
 
+For a full vLLM run, see the [hardware, storage and runtime guide](docs/resources.md).
+
 ## Run the algorithm on a small example
 
 The benchmark, ReMED and tests need only SQLGlot in addition to Python and SQLite. For this example, install the core dependency in a clean environment.
@@ -51,3 +53,7 @@ For each prepared case, `evaluate.py score` runs the predictions and reference S
 The single-step diagnostics use `none`, `stale`, `checked` and `repaired`. In these scripts `repaired` means historical examples updated with current reference SQL (Gold). For ReMED and its ablations, use [the method evaluation commands](docs/evaluation.md#main-experiment) and the condition names in that protocol.
 
 BIRD, Spider, model weights, upstream systems, original prompts and private row observations are excluded. Obtain each external dependency under its own terms. No credentials or hosted endpoint are supplied. Use `inputs/`, `work/` and `outputs/` for local files. Frozen experiment configurations are in [configs/](configs/).
+
+## License
+
+Original ReMED code and accompanying documentation are available under the [MIT License](LICENSE). Third-party code, datasets, model weights and other external assets remain subject to their respective terms.
